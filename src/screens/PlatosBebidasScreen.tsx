@@ -1,7 +1,4 @@
-/**
- * PLATOS Y BEBIDAS: CRUD con Tipo y SubTipo (sin Categoría).
- */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -17,11 +14,23 @@ import { ScreenWithMenuButton } from '../components/ScreenWithMenuButton';
 import { colors } from '../theme/colors';
 
 const TIPOS = ['Almuerzo', 'Bebida', 'Extra'];
-const SUBTIPOS_ALMUERZO = ['Plato Fuerte', 'Acompañamiento', 'Entrada'];
-const SUBTIPOS_BEBIDA = ['Fría', 'Caliente'];
-const SUBTIPOS_EXTRA = ['Adicional', 'Salsa'];
+
+// ⚠️ Incluye todos los SubTipos que usa el seed (Sopa, Postre, etc.)
+const SUBTIPOS: Record<string, string[]> = {
+  Almuerzo: ['Plato Fuerte', 'Sopa', 'Entrada', 'Acompañamiento', 'Postre'],
+  Bebida:   ['Fría', 'Caliente'],
+  Extra:    ['Adicional', 'Salsa'],
+};
+
+const DEFAULT_SUBTIPO: Record<string, string> = {
+  Almuerzo: 'Plato Fuerte',
+  Bebida:   'Fría',
+  Extra:    'Adicional',
+};
 
 export function PlatosBebidasScreen() {
+  const scrollRef = useRef<ScrollView>(null);
+
   const [list, setList] = useState<PlatoBebida[]>([]);
   const [tipo, setTipo] = useState('Almuerzo');
   const [subTipo, setSubTipo] = useState('Plato Fuerte');
@@ -43,13 +52,7 @@ export function PlatosBebidasScreen() {
     setList(arr);
   }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  useEffect(() => {
-    setSubTipo(tipo === 'Almuerzo' ? 'Plato Fuerte' : tipo === 'Bebida' ? 'Fría' : 'Adicional');
-  }, [tipo]);
+  useEffect(() => { load(); }, [load]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -57,46 +60,51 @@ export function PlatosBebidasScreen() {
     setRefreshing(false);
   }, [load]);
 
+  /** Cambia el tipo desde los chips → resetea subTipo al default */
+  const handleTipoChange = (newTipo: string) => {
+    setTipo(newTipo);
+    setSubTipo(DEFAULT_SUBTIPO[newTipo] ?? '');
+  };
+
   const clearForm = () => {
     setNombre('');
     setUnidades('');
     setCostoProduccion('');
     setPrecioVenta('');
+    setTipo('Almuerzo');
+    setSubTipo('Plato Fuerte');
     setEditingId(null);
   };
 
   const crear = async () => {
-    if (!nombre.trim()) return;
+    if (!nombre.trim()) {
+      Alert.alert('Aviso', 'Ingresa el nombre del plato.');
+      return;
+    }
     const db = await getDB();
     await db.executeSql(
-      'INSERT INTO TPlatosBebidas (Tipo, SubTipo, Nombre, Unidades, CostoProduccion, PrecioVenta, Activo) VALUES (?, ?, ?, ?, ?, ?, 1)',
-      [
-        tipo,
-        subTipo,
-        nombre.trim(),
-        parseInt(unidades, 10) || 0,
-        parseFloat(costoProduccion) || 0,
-        parseFloat(precioVenta) || 0,
-      ]
+      'INSERT INTO TPlatosBebidas (Tipo, SubTipo, Nombre, Unidades, CostoProduccion, PrecioVenta, Activo, PlatoDelDia) VALUES (?, ?, ?, ?, ?, ?, 1, 0)',
+      [tipo, subTipo, nombre.trim(), parseInt(unidades, 10) || 0,
+       parseFloat(costoProduccion) || 0, parseFloat(precioVenta) || 0]
     );
     clearForm();
     load();
   };
 
   const modificar = async () => {
-    if (editingId == null || !nombre.trim()) return;
+    if (editingId == null) {
+      Alert.alert('Aviso', 'Selecciona un plato de la lista para modificar.');
+      return;
+    }
+    if (!nombre.trim()) {
+      Alert.alert('Aviso', 'Ingresa el nombre del plato.');
+      return;
+    }
     const db = await getDB();
     await db.executeSql(
       'UPDATE TPlatosBebidas SET Tipo=?, SubTipo=?, Nombre=?, Unidades=?, CostoProduccion=?, PrecioVenta=? WHERE IDPlatosBebidas=?',
-      [
-        tipo,
-        subTipo,
-        nombre.trim(),
-        parseInt(unidades, 10) || 0,
-        parseFloat(costoProduccion) || 0,
-        parseFloat(precioVenta) || 0,
-        editingId,
-      ]
+      [tipo, subTipo, nombre.trim(), parseInt(unidades, 10) || 0,
+       parseFloat(costoProduccion) || 0, parseFloat(precioVenta) || 0, editingId]
     );
     clearForm();
     load();
@@ -119,6 +127,8 @@ export function PlatosBebidasScreen() {
   };
 
   const editar = (p: PlatoBebida) => {
+    // Fija directamente tipo + subTipo SIN pasar por handleTipoChange
+    // (handleTipoChange resetea subTipo al default, aquí queremos el del plato)
     setTipo(p.Tipo);
     setSubTipo(p.SubTipo || '');
     setNombre(p.Nombre);
@@ -126,38 +136,55 @@ export function PlatosBebidasScreen() {
     setCostoProduccion(String(p.CostoProduccion));
     setPrecioVenta(String(p.PrecioVenta));
     setEditingId(p.IDPlatosBebidas);
+    // Scroll al formulario para que sea visible
+    scrollRef.current?.scrollTo({ x: 0, y: 0, animated: true });
   };
 
-  const subtipos =
-  tipo === 'Almuerzo'
-    ? SUBTIPOS_ALMUERZO
-    : tipo === 'Bebida'
-      ? SUBTIPOS_BEBIDA
-      : SUBTIPOS_EXTRA;
+  const toggleActivo = async (p: PlatoBebida) => {
+    const db = await getDB();
+    await db.executeSql(
+      'UPDATE TPlatosBebidas SET Activo = ? WHERE IDPlatosBebidas = ?',
+      [p.Activo ? 0 : 1, p.IDPlatosBebidas]
+    );
+    load();
+  };
 
+  const subtipos = SUBTIPOS[tipo] ?? [];
 
   return (
     <ScreenWithMenuButton>
       <ScrollView
+        ref={scrollRef}
         style={styles.container}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.section}>
-          <Text style={styles.title}>PLATOS Y BEBIDAS</Text>
+        {/* Formulario */}
+        <View style={[styles.section, editingId != null && styles.sectionEditing]}>
+          {editingId != null ? (
+            <View style={styles.editingBanner}>
+              <Text style={styles.editingText}>✏️ Editando plato ID {editingId}</Text>
+              <TouchableOpacity onPress={clearForm}>
+                <Text style={styles.cancelEdit}>Cancelar</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <Text style={styles.title}>PLATOS Y BEBIDAS</Text>
+          )}
+
           <Text style={styles.label}>Tipo</Text>
           <View style={styles.chipRow}>
             {TIPOS.map(t => (
               <TouchableOpacity
                 key={t}
                 style={[styles.chip, tipo === t && styles.chipActive]}
-                onPress={() => setTipo(t)}
+                onPress={() => handleTipoChange(t)}
               >
                 <Text style={[styles.chipText, tipo === t && styles.chipTextActive]}>{t}</Text>
               </TouchableOpacity>
             ))}
           </View>
+
           <Text style={styles.label}>SubTipo</Text>
           <View style={styles.chipRow}>
             {subtipos.map(s => (
@@ -170,80 +197,115 @@ export function PlatosBebidasScreen() {
               </TouchableOpacity>
             ))}
           </View>
+
           <Text style={styles.label}>Nombre</Text>
           <TextInput
             style={styles.input}
             value={nombre}
             onChangeText={setNombre}
-            placeholder="Nombre"
+            placeholder="Nombre del plato"
             placeholderTextColor={colors.textLight}
           />
-          <Text style={styles.label}>Unidades</Text>
-          <TextInput
-            style={styles.input}
-            value={unidades}
-            onChangeText={setUnidades}
-            placeholder="0"
-            keyboardType="number-pad"
-            placeholderTextColor={colors.textLight}
-          />
-          <Text style={styles.label}>Costo producción</Text>
-          <TextInput
-            style={styles.input}
-            value={costoProduccion}
-            onChangeText={setCostoProduccion}
-            placeholder="0"
-            keyboardType="decimal-pad"
-            placeholderTextColor={colors.textLight}
-          />
-          <Text style={styles.label}>Precio venta</Text>
-          <TextInput
-            style={styles.input}
-            value={precioVenta}
-            onChangeText={setPrecioVenta}
-            placeholder="0.00"
-            keyboardType="decimal-pad"
-            placeholderTextColor={colors.textLight}
-          />
+
+          <View style={styles.row2}>
+            <View style={styles.halfField}>
+              <Text style={styles.label}>Costo producción</Text>
+              <TextInput
+                style={styles.input}
+                value={costoProduccion}
+                onChangeText={setCostoProduccion}
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+                placeholderTextColor={colors.textLight}
+              />
+            </View>
+            <View style={styles.halfField}>
+              <Text style={styles.label}>Precio venta</Text>
+              <TextInput
+                style={styles.input}
+                value={precioVenta}
+                onChangeText={setPrecioVenta}
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+                placeholderTextColor={colors.textLight}
+              />
+            </View>
+            <View style={styles.halfField}>
+              <Text style={styles.label}>Unidades</Text>
+              <TextInput
+                style={styles.input}
+                value={unidades}
+                onChangeText={setUnidades}
+                placeholder="0"
+                keyboardType="number-pad"
+                placeholderTextColor={colors.textLight}
+              />
+            </View>
+          </View>
+
           <View style={styles.buttons}>
-            <TouchableOpacity style={styles.btn} onPress={crear}>
+            <TouchableOpacity
+              style={[styles.btn, editingId != null && styles.btnSecondary]}
+              onPress={crear}
+              disabled={editingId != null}
+            >
               <Text style={styles.btnText}>CREAR</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.btn} onPress={modificar}>
+            <TouchableOpacity
+              style={[styles.btn, editingId == null && styles.btnDisabled]}
+              onPress={modificar}
+            >
               <Text style={styles.btnText}>MODIFICAR</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.btn, styles.btnDelete]}
+              style={[styles.btn, styles.btnDelete, editingId == null && styles.btnDisabled]}
               onPress={() => editingId != null && eliminar(editingId)}
             >
               <Text style={styles.btnText}>ELIMINAR</Text>
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Tabla */}
         <View style={styles.tableWrap}>
           <View style={styles.rowHeader}>
-            <Text style={[styles.cell, styles.cellId]}>ID</Text>
-            <Text style={[styles.cell, styles.cellTipo]}>Tipo</Text>
-            <Text style={[styles.cell, styles.cellSub]}>SubTipo</Text>
+            <Text style={[styles.cell, styles.cellTipo]}>Tipo / Sub</Text>
             <Text style={[styles.cell, styles.cellName]}>Nombre</Text>
-            <Text style={[styles.cell, styles.cellPrecio]}>Precio</Text>
-            <Text style={[styles.cell, styles.cellAct]}>Editar</Text>
-            <Text style={[styles.cell, styles.cellAct]}>Eliminar</Text>
+            <Text style={[styles.cell, styles.cellPrecio]}>S/.</Text>
+            <Text style={[styles.cell, styles.cellAct]}>Activo</Text>
+            <Text style={[styles.cell, styles.cellAction]}>Editar</Text>
           </View>
           {list.map(p => (
-            <View key={p.IDPlatosBebidas} style={styles.row}>
-              <Text style={[styles.cell, styles.cellId]}>{p.IDPlatosBebidas}</Text>
-              <Text style={[styles.cell, styles.cellTipo]}>{p.Tipo}</Text>
-              <Text style={[styles.cell, styles.cellSub]}>{p.SubTipo ?? '-'}</Text>
-              <Text style={[styles.cell, styles.cellName]} numberOfLines={1}>{p.Nombre}</Text>
-              <Text style={[styles.cell, styles.cellPrecio]}>S/. {p.PrecioVenta}</Text>
-              <TouchableOpacity style={styles.cellAct} onPress={() => editar(p)}>
+            <TouchableOpacity
+              key={p.IDPlatosBebidas}
+              style={[
+                styles.row,
+                !p.Activo && styles.rowInactiva,
+                editingId === p.IDPlatosBebidas && styles.rowEditing,
+              ]}
+              onPress={() => editar(p)}
+              activeOpacity={0.7}
+            >
+              <View style={styles.cellTipo}>
+                <Text style={styles.cellSubText}>{p.Tipo}</Text>
+                <Text style={styles.cellSubSmall}>{p.SubTipo ?? '-'}</Text>
+              </View>
+              <Text style={[styles.cell, styles.cellName]} numberOfLines={2}>{p.Nombre}</Text>
+              <Text style={[styles.cell, styles.cellPrecio]}>{Number(p.PrecioVenta).toFixed(2)}</Text>
+              <TouchableOpacity style={styles.cellAct} onPress={() => toggleActivo(p)}>
+                <View style={[styles.activoBadge, p.Activo ? styles.activoBadgeOn : styles.activoBadgeOff]}>
+                  <Text style={[styles.activoText, p.Activo ? styles.activoTextOn : styles.activoTextOff]}>
+                    {p.Activo ? 'ON' : 'OFF'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.cellAction}
+                onPress={() => editar(p)}
+              >
                 <Text style={styles.link}>Editar</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.cellAct} onPress={() => eliminar(p.IDPlatosBebidas)}>
-                <Text style={[styles.link, styles.linkDanger]}>Eliminar</Text>
-              </TouchableOpacity>
-            </View>
+            </TouchableOpacity>
           ))}
         </View>
       </ScrollView>
@@ -254,35 +316,84 @@ export function PlatosBebidasScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   section: { padding: 16 },
-  title: { fontSize: 18, fontWeight: '700', marginBottom: 16, color: colors.text },
+  sectionEditing: {
+    backgroundColor: colors.primary + '08',
+    borderBottomWidth: 2,
+    borderBottomColor: colors.primary,
+  },
+  editingBanner: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: colors.primary + '18',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.primary + '44',
+  },
+  editingText: { fontSize: 13, fontWeight: '700', color: colors.primary },
+  cancelEdit: { fontSize: 13, color: colors.error, fontWeight: '600' },
+  title: { fontSize: 18, fontWeight: '700', marginBottom: 12, color: colors.text },
   label: { fontSize: 12, color: colors.textLight, marginBottom: 4 },
   input: {
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 8,
-    padding: 12,
-    marginBottom: 12,
+    padding: 10,
+    marginBottom: 10,
     backgroundColor: colors.white,
+    color: colors.text,
+    fontSize: 14,
   },
+  row2: { flexDirection: 'row', gap: 10 },
+  halfField: { flex: 1 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, backgroundColor: colors.surface },
-  chipActive: { backgroundColor: colors.primary },
-  chipText: { color: colors.text },
+  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipText: { color: colors.text, fontSize: 12 },
   chipTextActive: { color: colors.white },
-  buttons: { flexDirection: 'row', gap: 8 },
+  buttons: { flexDirection: 'row', gap: 8, marginTop: 4 },
   btn: { flex: 1, backgroundColor: colors.primary, padding: 12, borderRadius: 8, alignItems: 'center' },
+  btnSecondary: { backgroundColor: colors.border },
+  btnDisabled: { backgroundColor: colors.border },
   btnDelete: { backgroundColor: colors.error },
-  btnText: { color: colors.white, fontWeight: '600' },
+  btnText: { color: colors.white, fontWeight: '700', fontSize: 12 },
   tableWrap: { padding: 16, paddingTop: 0 },
-  rowHeader: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: colors.border },
-  row: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
-  cell: {},
-  cellId: { width: 36 },
-  cellTipo: { width: 56 },
-  cellSub: { width: 80 },
-  cellName: { flex: 1, maxWidth: 100 },
-  cellPrecio: { width: 48 },
-  cellAct: { width: 56, justifyContent: 'center' },
+  rowHeader: {
+    flexDirection: 'row',
+    paddingVertical: 8,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.border,
+    alignItems: 'center',
+  },
+  row: {
+    flexDirection: 'row',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    alignItems: 'center',
+  },
+  rowInactiva: { opacity: 0.45 },
+  rowEditing: {
+    backgroundColor: colors.primary + '12',
+    borderLeftWidth: 3,
+    borderLeftColor: colors.primary,
+  },
+  cell: { color: colors.text, fontSize: 12 },
+  cellTipo: { width: 72 },
+  cellSubText: { fontSize: 11, color: colors.text, fontWeight: '600' },
+  cellSubSmall: { fontSize: 10, color: colors.textLight },
+  cellName: { flex: 1, paddingRight: 4, fontSize: 12 },
+  cellPrecio: { width: 44, textAlign: 'right', fontSize: 12 },
+  cellAct: { width: 48, alignItems: 'center' },
+  cellAction: { width: 44, alignItems: 'center' },
+  activoBadge: { paddingHorizontal: 6, paddingVertical: 3, borderRadius: 10, borderWidth: 1 },
+  activoBadgeOn: { backgroundColor: colors.success + '22', borderColor: colors.success },
+  activoBadgeOff: { backgroundColor: colors.border, borderColor: colors.textLight },
+  activoText: { fontSize: 10, fontWeight: '700' },
+  activoTextOn: { color: colors.success },
+  activoTextOff: { color: colors.textLight },
   link: { color: colors.primary, fontWeight: '600', fontSize: 12 },
-  linkDanger: { color: colors.error },
 });

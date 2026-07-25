@@ -1,20 +1,20 @@
-/**
- * PLATOS DEL DIA: seleccionas de todos los platos cuáles se podrán elegir en PEDIDOS.
- * Los que marques aquí serán los únicos disponibles al tomar un pedido.
- */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   StyleSheet,
   Text,
+  TextInput,
   View,
   ScrollView,
   TouchableOpacity,
   RefreshControl,
   Alert,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getDB, type PlatoBebida } from '../database/db';
 import { ScreenWithMenuButton } from '../components/ScreenWithMenuButton';
 import { colors } from '../theme/colors';
+
+const SALDO_KEY = '@restapp_saldo_inicial';
 
 type Grupo = { titulo: string; subtipo: string | null; items: PlatoBebida[] };
 
@@ -22,7 +22,9 @@ export function PlatosDelDiaScreen() {
   const [list, setList] = useState<PlatoBebida[]>([]);
   const [seleccionados, setSeleccionados] = useState<Record<number, number>>({});
   const [saldoInicial, setSaldoInicial] = useState('20.00');
+  const [editandoSaldo, setEditandoSaldo] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [hayDirty, setHayDirty] = useState(false);
 
   const load = useCallback(async () => {
     const db = await getDB();
@@ -32,10 +34,7 @@ export function PlatosDelDiaScreen() {
     const arr: PlatoBebida[] = [];
     for (let i = 0; i < res.rows.length; i++) {
       const row = res.rows.item(i) as unknown as PlatoBebida & { PlatoDelDia?: number };
-      arr.push({
-        ...row,
-        PlatoDelDia: row.PlatoDelDia ?? 0,
-      });
+      arr.push({ ...row, PlatoDelDia: row.PlatoDelDia ?? 0 });
     }
     setList(arr);
     const sel: Record<number, number> = {};
@@ -45,6 +44,9 @@ export function PlatosDelDiaScreen() {
 
   useEffect(() => {
     load();
+    AsyncStorage.getItem(SALDO_KEY).then(val => {
+      if (val) setSaldoInicial(val);
+    });
   }, [load]);
 
   const onRefresh = useCallback(async () => {
@@ -54,19 +56,31 @@ export function PlatosDelDiaScreen() {
   }, [load]);
 
   const toggle = (id: number) => {
-    setSeleccionados(prev => ({
-      ...prev,
-      [id]: prev[id] ? 0 : 1,
-    }));
+    setSeleccionados(prev => ({ ...prev, [id]: prev[id] ? 0 : 1 }));
+    setHayDirty(true);
+  };
+
+  const seleccionarTodos = (valor: 0 | 1) => {
+    setSeleccionados(prev => {
+      const next = { ...prev };
+      list.forEach(p => { next[p.IDPlatosBebidas] = valor; });
+      return next;
+    });
+    setHayDirty(true);
   };
 
   const guardar = async () => {
     const db = await getDB();
     for (const [idStr, valor] of Object.entries(seleccionados)) {
       const id = parseInt(idStr, 10);
-      await db.executeSql('UPDATE TPlatosBebidas SET PlatoDelDia = ? WHERE IDPlatosBebidas = ?', [valor, id]);
+      await db.executeSql(
+        'UPDATE TPlatosBebidas SET PlatoDelDia = ? WHERE IDPlatosBebidas = ?',
+        [valor, id]
+      );
     }
-    Alert.alert('Guardado', 'Los platos del día se actualizaron. Solo estos podrán elegirse en PEDIDOS.');
+    await AsyncStorage.setItem(SALDO_KEY, saldoInicial);
+    setHayDirty(false);
+    Alert.alert('Guardado', 'Los platos del día se actualizaron correctamente.');
     load();
   };
 
@@ -81,24 +95,62 @@ export function PlatosDelDiaScreen() {
     return Array.from(map.values()).sort((a, b) => a.titulo.localeCompare(b.titulo));
   })();
 
+  const totalSeleccionados = Object.values(seleccionados).filter(Boolean).length;
+
   return (
     <ScreenWithMenuButton>
       <ScrollView
         style={styles.container}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         <View style={styles.section}>
           <Text style={styles.title}>PLATOS DEL DIA</Text>
-          <Text style={styles.saldo}>SALDO INICIAL: S/. {saldoInicial}</Text>
+
+          {/* Saldo inicial */}
+          <View style={styles.saldoCard}>
+            <Text style={styles.saldoLabel}>SALDO INICIAL</Text>
+            {editandoSaldo ? (
+              <View style={styles.saldoEditRow}>
+                <Text style={styles.saldoPrefix}>S/.</Text>
+                <TextInput
+                  style={styles.saldoInput}
+                  value={saldoInicial}
+                  onChangeText={setSaldoInicial}
+                  keyboardType="decimal-pad"
+                  autoFocus
+                  onBlur={() => setEditandoSaldo(false)}
+                />
+              </View>
+            ) : (
+              <TouchableOpacity onPress={() => setEditandoSaldo(true)} style={styles.saldoValueRow}>
+                <Text style={styles.saldoValue}>S/. {saldoInicial}</Text>
+                <Text style={styles.saldoEditHint}>Toca para editar</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
           <Text style={styles.subtitle}>
-            Marca los platos que se podrán elegir hoy en PEDIDOS. Guarda los cambios al terminar.
+            Marca los platos disponibles hoy. Solo estos aparecerán al tomar pedidos.
           </Text>
+
+          <View style={styles.contadorRow}>
+            <Text style={styles.contador}>{totalSeleccionados} seleccionados</Text>
+            <View style={styles.quickBtns}>
+              <TouchableOpacity style={styles.quickBtn} onPress={() => seleccionarTodos(1)}>
+                <Text style={styles.quickBtnText}>Todos</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.quickBtn} onPress={() => seleccionarTodos(0)}>
+                <Text style={styles.quickBtnText}>Ninguno</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
+
         {list.length === 0 ? (
           <View style={styles.empty}>
-            <Text style={styles.emptyText}>No hay platos. Crea platos en PLATOS Y BEBIDAS.</Text>
+            <Text style={styles.emptyText}>
+              No hay platos activos.{'\n'}Crea platos en PLATOS Y BEBIDAS.
+            </Text>
           </View>
         ) : (
           <View style={styles.list}>
@@ -111,7 +163,12 @@ export function PlatosDelDiaScreen() {
                     style={styles.fila}
                     onPress={() => toggle(p.IDPlatosBebidas)}
                   >
-                    <View style={[styles.checkbox, seleccionados[p.IDPlatosBebidas] ? styles.checkboxOn : null]}>
+                    <View
+                      style={[
+                        styles.checkbox,
+                        seleccionados[p.IDPlatosBebidas] ? styles.checkboxOn : null,
+                      ]}
+                    >
                       {seleccionados[p.IDPlatosBebidas] ? (
                         <Text style={styles.checkMark}>✓</Text>
                       ) : null}
@@ -124,9 +181,15 @@ export function PlatosDelDiaScreen() {
             ))}
           </View>
         )}
+
         {list.length > 0 && (
-          <TouchableOpacity style={styles.btnGuardar} onPress={guardar}>
-            <Text style={styles.btnGuardarText}>GUARDAR</Text>
+          <TouchableOpacity
+            style={[styles.btnGuardar, !hayDirty && styles.btnGuardarSaved]}
+            onPress={guardar}
+          >
+            <Text style={styles.btnGuardarText}>
+              {hayDirty ? '💾 GUARDAR CAMBIOS ●' : '✓ GUARDADO'}
+            </Text>
           </TouchableOpacity>
         )}
       </ScrollView>
@@ -137,11 +200,49 @@ export function PlatosDelDiaScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   section: { padding: 16 },
-  title: { fontSize: 18, fontWeight: '700', marginBottom: 8, color: colors.text },
-  saldo: { fontSize: 16, fontWeight: '600', color: colors.text, marginBottom: 4 },
-  subtitle: { fontSize: 12, color: colors.textLight },
+  title: { fontSize: 18, fontWeight: '700', marginBottom: 12, color: colors.text },
+  saldoCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  saldoLabel: { fontSize: 11, color: colors.textLight, fontWeight: '600', marginBottom: 4 },
+  saldoValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  saldoValue: { fontSize: 22, fontWeight: '700', color: colors.text },
+  saldoEditHint: { fontSize: 11, color: colors.textLight },
+  saldoEditRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  saldoPrefix: { fontSize: 20, fontWeight: '700', color: colors.text },
+  saldoInput: {
+    flex: 1,
+    fontSize: 22,
+    fontWeight: '700',
+    color: colors.text,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.primary,
+    paddingVertical: 2,
+  },
+  subtitle: { fontSize: 12, color: colors.textLight, marginBottom: 12 },
+  contadorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  contador: { fontSize: 13, color: colors.textLight, fontWeight: '600' },
+  quickBtns: { flexDirection: 'row', gap: 8 },
+  quickBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  quickBtnText: { fontSize: 12, color: colors.primary, fontWeight: '600' },
   empty: { padding: 32, alignItems: 'center' },
-  emptyText: { color: colors.textLight },
+  emptyText: { color: colors.textLight, textAlign: 'center', lineHeight: 22 },
   list: { padding: 16, paddingTop: 0 },
   grupo: { marginBottom: 20 },
   grupoTitulo: { fontSize: 15, fontWeight: '700', color: colors.primary, marginBottom: 8 },
@@ -174,5 +275,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
   },
+  btnGuardarSaved: { backgroundColor: colors.success },
   btnGuardarText: { color: colors.white, fontWeight: '700', fontSize: 16 },
 });

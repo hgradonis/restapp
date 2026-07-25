@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import {
+  Image,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
-  KeyboardAvoidingView,
-  Platform,
+  ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
@@ -18,39 +18,63 @@ export function LoginScreen() {
   const insets = useSafeAreaInsets();
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  const handleDigit = (digit: string) => {
-    if (pin.length < 6) {
-      setPin(p => p + digit);
-      setError('');
+  const handleDigit = async (digit: string) => {
+    if (loading) return;
+    if (pin.length >= 6) return;
+    const next = pin + digit;
+    setPin(next);
+    setError('');
+    if (next.length === 6) {
+      setLoading(true);
+      const ok = await loginByPin(next);
+      if (!ok) {
+        setError('PIN incorrecto');
+        setPin('');
+      }
+      setLoading(false);
     }
   };
 
-  const handleBackspace = () => setPin(p => p.slice(0, -1));
+  const handleBackspace = () => {
+    setPin(p => p.slice(0, -1));
+    setError('');
+  };
 
   const handleIngresar = async () => {
-    if (pin.length !== 6) {
-      setError('Ingrese 6 dígitos');
-      return;
-    }
+    if (loading) return;
+    if (pin.length !== 6) { setError('Ingrese 6 dígitos'); return; }
+    setLoading(true);
     const ok = await loginByPin(pin);
-    if (!ok) {
-      setError('PIN incorrecto');
-      setPin('');
-    }
+    if (!ok) { setError('PIN incorrecto'); setPin(''); }
+    setLoading(false);
   };
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View
+      style={[
+        styles.root,
+        { paddingTop: insets.top, paddingBottom: insets.bottom },
+      ]}
     >
+      {/* Mitad izquierda — logo */}
       <View style={styles.logoSection}>
-        <View style={styles.logoBox}>
-          <Text style={styles.logoText}>LOGO</Text>
-        </View>
+        <Image
+          source={require('../assets/logorestapp.png')}
+          style={styles.logoImg}
+          resizeMode="contain"
+        />
       </View>
-      <View style={styles.formSection}>
+
+      {/* Mitad derecha — formulario */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.form}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
         <Text style={styles.label}>PIN</Text>
         <TextInput
           style={styles.pinInput}
@@ -58,23 +82,35 @@ export function LoginScreen() {
           placeholder="••••••"
           placeholderTextColor={colors.textLight}
           editable={false}
-          maxLength={6}
         />
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+
+        {error
+          ? <Text style={styles.error}>{error}</Text>
+          : <Text style={styles.errorPlaceholder}> </Text>
+        }
+
         <PinKeyboard onDigit={handleDigit} onBackspace={handleBackspace} />
-        <TouchableOpacity style={styles.button} onPress={handleIngresar}>
-          <Text style={styles.buttonText}>INGRESAR</Text>
+
+        <TouchableOpacity
+          style={[styles.button, loading && styles.buttonDisabled]}
+          onPress={handleIngresar}
+          activeOpacity={0.8}
+          disabled={loading}
+        >
+          <Text style={styles.buttonText}>
+            {loading ? 'VERIFICANDO...' : 'INGRESAR'}
+          </Text>
         </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
-    backgroundColor: colors.background,
     flexDirection: 'row',
+    backgroundColor: colors.background,
   },
   logoSection: {
     flex: 1,
@@ -82,43 +118,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  logoBox: {
-    width: 120,
-    height: 120,
-    backgroundColor: colors.primaryDark,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+  logoImg: {
+    width: 220,
+    height: 220,
   },
-  logoText: { color: colors.white, fontSize: 18, fontWeight: '700' },
-  formSection: {
-    flex: 1,
-    padding: 24,
-    justifyContent: 'center',
+  scroll: { flex: 1 },
+  form: {
+    padding: 20,
+    paddingTop: 16,
   },
   label: {
-    fontSize: 14,
+    fontSize: 13,
     color: colors.text,
-    marginBottom: 8,
+    marginBottom: 6,
     fontWeight: '600',
   },
   pinInput: {
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 8,
-    padding: 14,
-    fontSize: 24,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 22,
     letterSpacing: 8,
-    marginBottom: 16,
+    marginBottom: 4,
     backgroundColor: colors.white,
+    color: colors.text,
   },
-  error: { color: colors.error, marginBottom: 8, fontSize: 12 },
+  error: { color: colors.error, fontSize: 12, marginBottom: 8, height: 18 },
+  errorPlaceholder: { fontSize: 12, marginBottom: 8, height: 18 },
   button: {
     backgroundColor: colors.primary,
     paddingVertical: 14,
     borderRadius: 8,
     alignItems: 'center',
-    marginTop: 24,
+    marginTop: 14,
   },
-  buttonText: { color: colors.white, fontWeight: '700', fontSize: 16 },
+  buttonDisabled: { backgroundColor: colors.textLight },
+  buttonText: { color: colors.white, fontWeight: '700', fontSize: 15 },
 });

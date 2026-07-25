@@ -1,6 +1,3 @@
-/**
- * Pantalla PEDIDOS: grid de mesas con círculos, timer ⏰ y puntos de estado (diseño referido).
- */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   StyleSheet,
@@ -18,13 +15,20 @@ interface MesaConOrden extends Mesa {
   minutosActivo?: number;
   tieneOrden?: boolean;
   ordenId?: number;
+  ordenEstado?: string;
 }
 
-const ESTADO_DOTS = [
-  { key: 'a', color: colors.warning },
-  { key: 'b', color: colors.primary },
-  { key: 'c', color: colors.error },
-  { key: 'd', color: colors.success },
+const ESTADO_COLOR: Record<string, string> = {
+  ANOTADO: colors.warning,
+  LISTO: colors.primary,
+  SERVIDO: colors.success,
+};
+
+const LEYENDA = [
+  { estado: 'LIBRE', label: 'Libre', color: colors.border },
+  { estado: 'ANOTADO', label: 'Anotado', color: colors.warning },
+  { estado: 'LISTO', label: 'Listo', color: colors.primary },
+  { estado: 'SERVIDO', label: 'Servido', color: colors.success },
 ];
 
 export function PedidosScreen({ navigation }: any) {
@@ -35,17 +39,21 @@ export function PedidosScreen({ navigation }: any) {
     const db = await getDB();
     const [mesaRes] = await db.executeSql('SELECT * FROM TMesa ORDER BY NumeroMesa');
     const list: MesaConOrden[] = [];
-    for (let i = 0; i < mesaRes.rows.length; i++) {
+    for (let i = 0; i < mesaRes.rows.length; i++)
       list.push(mesaRes.rows.item(i) as unknown as MesaConOrden);
-    }
+
     const [ordenRes] = await db.executeSql(
-      'SELECT IDOrden, IDMesa, FechaCreacion FROM TOrden WHERE Estado = ?',
-      ['ANOTADO']
+      'SELECT IDOrden, IDMesa, FechaCreacion, Estado FROM TOrden WHERE Estado IN (?,?,?) ORDER BY FechaCreacion DESC',
+      ['ANOTADO', 'LISTO', 'SERVIDO']
     );
-    const ordenPorMesa: Record<number, { fecha: string; idOrden: number }> = {};
+    const ordenPorMesa: Record<number, { fecha: string; idOrden: number; estado: string }> = {};
     for (let i = 0; i < ordenRes.rows.length; i++) {
-      const row = ordenRes.rows.item(i) as { IDOrden: number; IDMesa: number; FechaCreacion: string };
-      ordenPorMesa[row.IDMesa] = { fecha: row.FechaCreacion, idOrden: row.IDOrden };
+      const row = ordenRes.rows.item(i) as {
+        IDOrden: number; IDMesa: number; FechaCreacion: string; Estado: string;
+      };
+      if (!ordenPorMesa[row.IDMesa]) {
+        ordenPorMesa[row.IDMesa] = { fecha: row.FechaCreacion, idOrden: row.IDOrden, estado: row.Estado };
+      }
     }
     const now = Date.now();
     const listWithTimer = list.map(m => {
@@ -58,6 +66,7 @@ export function PedidosScreen({ navigation }: any) {
         minutosActivo: minutos,
         tieneOrden: !!orden,
         ordenId: orden?.idOrden,
+        ordenEstado: orden?.estado,
       };
     });
     setMesas(listWithTimer);
@@ -75,70 +84,71 @@ export function PedidosScreen({ navigation }: any) {
     setRefreshing(false);
   }, [load]);
 
-  const isActiva = (m: MesaConOrden) => m.Estado === 'OCUPADO' || m.tieneOrden;
+  const isActiva = (m: MesaConOrden) => m.tieneOrden || m.Estado === 'OCUPADO';
+
+  const getColor = (m: MesaConOrden) => {
+    if (m.ordenEstado && ESTADO_COLOR[m.ordenEstado]) return ESTADO_COLOR[m.ordenEstado];
+    return isActiva(m) ? colors.primary : colors.border;
+  };
 
   return (
     <ScreenWithMenuButton>
       <View style={styles.container}>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-          }
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         >
+          <View style={styles.leyenda}>
+            {LEYENDA.map(l => (
+              <View key={l.estado} style={styles.leyendaItem}>
+                <View style={[styles.leyendaDot, { backgroundColor: l.color }]} />
+                <Text style={styles.leyendaText}>{l.label}</Text>
+              </View>
+            ))}
+          </View>
           <View style={styles.grid}>
-            {mesas.map(m => (
-              <TouchableOpacity
-                key={m.IDMesa}
-                style={[styles.cell, !isActiva(m) && styles.cellInactiva]}
-                onPress={() =>
-                  (navigation.getParent() as any)?.navigate('TomaPedido', {
-                    mesaId: m.IDMesa,
-                    numeroMesa: m.NumeroMesa,
-                    ordenId: m.ordenId ?? undefined,
-                  })
-                }
-              >
-                <View style={styles.dotsRow}>
-                  {ESTADO_DOTS.map(d => (
-                    <View
-                      key={d.key}
-                      style={[
-                        styles.dot,
-                        {
-                          backgroundColor: isActiva(m) ? d.color : colors.border,
-                        },
-                      ]}
-                    />
-                  ))}
-                </View>
-                <View
-                  style={[
-                    styles.timerBadge,
-                    !isActiva(m) && styles.timerInactivo,
-                  ]}
+            {mesas.map(m => {
+              const color = getColor(m);
+              return (
+                <TouchableOpacity
+                  key={m.IDMesa}
+                  style={[styles.cell, !isActiva(m) && styles.cellInactiva]}
+                  onPress={() =>
+                    (navigation.getParent() as any)?.navigate('TomaPedido', {
+                      mesaId: m.IDMesa,
+                      numeroMesa: m.NumeroMesa,
+                      ordenId: m.ordenId ?? undefined,
+                    })
+                  }
                 >
-                  <Text style={styles.timerText}>
-                    ⏰: {m.minutosActivo ?? 0}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.mesaCircle,
-                    !isActiva(m) && styles.mesaCircleInactiva,
-                  ]}
-                >
-                  <Text
+                  <View
                     style={[
-                      styles.mesaNum,
-                      !isActiva(m) && styles.mesaNumInactiva,
+                      styles.timerBadge,
+                      isActiva(m)
+                        ? { backgroundColor: color + '22' }
+                        : styles.timerInactivo,
                     ]}
                   >
-                    {m.NumeroMesa}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))}
+                    <Text
+                      style={[
+                        styles.timerText,
+                        isActiva(m) ? { color } : { color: colors.textLight },
+                      ]}
+                    >
+                      ⏰ {m.minutosActivo ?? 0}m
+                    </Text>
+                  </View>
+                  <View style={[styles.mesaCircle, { backgroundColor: color }]}>
+                    <Text style={styles.mesaNum}>{m.NumeroMesa}</Text>
+                  </View>
+                  {m.ordenEstado ? (
+                    <Text style={[styles.estadoTag, { color }]}>{m.ordenEstado}</Text>
+                  ) : (
+                    <Text style={styles.libreTag}>LIBRE</Text>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </ScrollView>
       </View>
@@ -149,55 +159,45 @@ export function PedidosScreen({ navigation }: any) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   scrollContent: { flexGrow: 1, padding: 16 },
+  leyenda: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 12 },
+  leyendaItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  leyendaDot: { width: 10, height: 10, borderRadius: 5 },
+  leyendaText: { fontSize: 11, color: colors.textLight, fontWeight: '500' },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 1,
+    gap: 8,
     borderWidth: 2,
     borderColor: colors.primary,
-    borderRadius: 8,
-    overflow: 'hidden',
-    padding: 8,
+    borderRadius: 12,
+    padding: 12,
   },
   cell: {
-    width: '32%',
-    aspectRatio: 1,
+    width: '30%',
+    aspectRatio: 0.85,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
-    borderRadius: 8,
+    borderRadius: 10,
     padding: 8,
+    gap: 6,
   },
   cellInactiva: { backgroundColor: colors.background },
-  dotsRow: {
-    flexDirection: 'row',
-    gap: 4,
-    marginBottom: 4,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
   timerBadge: {
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 12,
-    backgroundColor: colors.surface,
-    marginBottom: 8,
   },
   timerInactivo: { backgroundColor: colors.border },
-  timerText: { fontSize: 12, fontWeight: '600', color: colors.text },
+  timerText: { fontSize: 11, fontWeight: '600' },
   mesaCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.primary,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  mesaCircleInactiva: { backgroundColor: colors.border },
   mesaNum: { fontSize: 22, fontWeight: '700', color: colors.white },
-  mesaNumInactiva: { color: colors.textLight },
+  estadoTag: { fontSize: 10, fontWeight: '700' },
+  libreTag: { fontSize: 10, fontWeight: '600', color: colors.textLight },
 });

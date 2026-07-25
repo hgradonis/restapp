@@ -25,6 +25,7 @@ export function PinKeyboard({ onDigit, onBackspace }: PinKeyboardProps) {
               style={[styles.key, !key && styles.keyEmpty]}
               onPress={() => (key === 'back' ? onBackspace() : key && onDigit(key))}
               disabled={!key}
+              activeOpacity={0.7}
             >
               {key === 'back' ? (
                 <Text style={styles.backText}>⌫</Text>
@@ -40,12 +41,12 @@ export function PinKeyboard({ onDigit, onBackspace }: PinKeyboardProps) {
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 8 },
-  row: { flexDirection: 'row', justifyContent: 'center', gap: 12 },
+  container: { gap: 6 },
+  row: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
   key: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
@@ -53,6 +54,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   keyEmpty: { backgroundColor: 'transparent', borderWidth: 0 },
-  digit: { fontSize: 22, fontWeight: '600', color: colors.text },
-  backText: { fontSize: 22, color: colors.text },
+  digit: { fontSize: 20, fontWeight: '600', color: colors.text },
+  backText: { fontSize: 18, color: colors.text },
 });

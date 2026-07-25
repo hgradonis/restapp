@@ -10,12 +10,14 @@ import {
   RefreshControl,
 } from 'react-native';
 import { getDB, type Usuario } from '../database/db';
+import { useAuth } from '../context/AuthContext';
 import { ScreenWithMenuButton } from '../components/ScreenWithMenuButton';
 import { colors } from '../theme/colors';
 
 const TIPOS = ['Administrador', 'Mesero', 'Cajero'];
 
 export function UsuariosScreen() {
+  const { user: currentUser } = useAuth();
   const [list, setList] = useState<Usuario[]>([]);
   const [nombre, setNombre] = useState('');
   const [tipo, setTipo] = useState('Mesero');
@@ -61,6 +63,10 @@ export function UsuariosScreen() {
 
   const modificar = async () => {
     if (editingId == null || !nombre.trim()) return;
+    if (!password.trim()) {
+      Alert.alert('Aviso', 'La contraseña (PIN) no puede estar vacía.');
+      return;
+    }
     const db = await getDB();
     await db.executeSql(
       'UPDATE TUsuario SET Nombre=?, Tipo=?, Password=? WHERE IDUsuario=?',
@@ -71,6 +77,14 @@ export function UsuariosScreen() {
   };
 
   const eliminar = (id: number) => {
+    if (currentUser && id === currentUser.IDUsuario) {
+      Alert.alert('Aviso', 'No puedes eliminar tu propia cuenta mientras estás conectado.');
+      return;
+    }
+    if (list.length <= 1) {
+      Alert.alert('Aviso', 'Debe haber al menos un usuario en el sistema.');
+      return;
+    }
     Alert.alert('Eliminar', '¿Eliminar este usuario?', [
       { text: 'Cancelar', style: 'cancel' },
       {

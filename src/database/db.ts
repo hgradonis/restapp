@@ -6,7 +6,7 @@ import { SCHEMA_STATEMENTS, SEED_PLATOS } from './schema';
 
 SQLite.enablePromise(true);
 
-const DB_NAME = 'restapp_v3.db';
+const DB_NAME = 'restapp_v5.db';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 
@@ -76,13 +76,19 @@ export async function initDB(): Promise<void> {
   if (!(await tableHasData('TPlatosBebidas'))) {
     for (const row of SEED_PLATOS) {
       await db.executeSql(
-        'INSERT INTO TPlatosBebidas (Tipo, SubTipo, Nombre, Unidades, CostoProduccion, PrecioVenta, Activo, PlatoDelDia) VALUES (?, ?, ?, ?, ?, ?, 1, 0)',
-        [row.Tipo, row.SubTipo, row.Nombre, row.Unidades, row.CostoProduccion, row.PrecioVenta]
+        'INSERT INTO TPlatosBebidas (Tipo, SubTipo, Nombre, Unidades, CostoProduccion, PrecioVenta, Activo, PlatoDelDia) VALUES (?, ?, ?, ?, ?, ?, 1, ?)',
+        [row.Tipo, row.SubTipo, row.Nombre, row.Unidades, row.CostoProduccion, row.PrecioVenta, row.PlatoDelDia ?? 0]
       );
     }
   }
   try {
     await db.executeSql('ALTER TABLE TPlatosBebidas ADD COLUMN PlatoDelDia INTEGER NOT NULL DEFAULT 0');
+  } catch (_) {}
+  // Migración: garantizar que todos los Platos Fuertes de Almuerzo estén a S/. 8.00
+  try {
+    await db.executeSql(
+      "UPDATE TPlatosBebidas SET PrecioVenta = 8.0, CostoProduccion = 3.5 WHERE Tipo = 'Almuerzo' AND SubTipo = 'Plato Fuerte'"
+    );
   } catch (_) {}
   await migrateTOrdenAddCancelado(db);
 }
